@@ -24,9 +24,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -88,12 +90,28 @@ public final class KadSearchClient implements AutoCloseable {
      * дел с годом регистрации &gt;= {@code yearFrom} (или все, если {@code maxCases <= 0}).
      */
     public List<KadCase> searchByParticipant(String innOrName, int maxCases) {
-        return searchByParticipant(innOrName, maxCases, 0);
+        return searchByParticipant(innOrName, maxCases, 0, Set.of());
     }
 
     public List<KadCase> searchByParticipant(String innOrName, int maxCases, int yearFrom) {
+        return searchByParticipant(innOrName, maxCases, yearFrom, Set.of());
+    }
+
+    /**
+     * @param skipCaseKeys caseId/номер дел, которые уже брали сегодня — пропускаем и берём следующие.
+     */
+    public List<KadCase> searchByParticipant(
+            String innOrName,
+            int maxCases,
+            int yearFrom,
+            Set<String> skipCaseKeys
+    ) {
         ensureWarm();
         commitParticipantTag(innOrName);
+
+        Set<String> skip = skipCaseKeys == null || skipCaseKeys.isEmpty()
+                ? Set.of()
+                : Collections.unmodifiableSet(skipCaseKeys);
 
         AtomicReference<String> requestBody = new AtomicReference<>();
         page.onRequest(req -> {
@@ -122,14 +140,17 @@ public final class KadSearchClient implements AutoCloseable {
 
         int total = readHiddenInt(html, "documentsTotalCount");
         int pagesCount = Math.max(readHiddenInt(html, "documentsPagesCount"), 1);
-        System.out.printf("Found cases: %d (pages: %d), limit: %s, yearFrom: %s%n",
+        System.out.printf("Found cases: %d (pages: %d), limit: %s, yearFrom: %s, skipToday: %d%n",
                 total, pagesCount,
                 maxCases <= 0 ? "all" : String.valueOf(maxCases),
-                yearFrom > 0 ? String.valueOf(yearFrom) : "any");
+                yearFrom > 0 ? String.valueOf(yearFrom) : "any",
+                skip.size());
 
         List<KadCase> all = new ArrayList<>();
-        int rawPage1 = addFiltered(all, parseCasesHtml(html), yearFrom, maxCases);
-        System.out.println("Page 1: raw=" + rawPage1 + ", kept=" + all.size());
+        int[] skipped = {0};
+        int rawPage1 = addFiltered(all, parseCasesHtml(html), yearFrom, maxCases, skip, skipped);
+        System.out.println("Page 1: raw=" + rawPage1 + ", kept=" + all.size()
+                + ", skippedAlready=" + skipped[0]);
 
         for (int p = 2; p <= pagesCount; p++) {
             if (maxCases > 0 && all.size() >= maxCases) {
@@ -147,19 +168,28 @@ public final class KadSearchClient implements AutoCloseable {
                 throw httpError(next.status(), "SearchInstances page " + pageNum);
             }
             int before = all.size();
-            int raw = addFiltered(all, parseCasesHtml(next.text()), yearFrom, maxCases);
+            int beforeSkip = skipped[0];
+            int raw = addFiltered(all, parseCasesHtml(next.text()), yearFrom, maxCases, skip, skipped);
             System.out.println("Page " + pageNum + ": raw=" + raw + ", kept +" + (all.size() - before)
-                    + " (total: " + all.size() + ")");
+                    + " (total: " + all.size() + "), skippedAlready +" + (skipped[0] - beforeSkip));
         }
 
-        System.out.println("Cases to process: " + all.size());
+        System.out.println("Cases to process: " + all.size()
+                + " (already done today skipped: " + skipped[0] + ")");
 
         dumpDebug("after-search");
         return all;
     }
 
-    /** Добавляет дела с годом &gt;= yearFrom, пока не упрёмся в maxCases. */
-    private static int addFiltered(List<KadCase> dest, List<KadCase> chunk, int yearFrom, int maxCases) {
+    /** Добавляет дела с годом &gt;= yearFrom (и не из skip), пока не упрёмся в maxCases. */
+    private static int addFiltered(
+            List<KadCase> dest,
+            List<KadCase> chunk,
+            int yearFrom,
+            int maxCases,
+            Set<String> skip,
+            int[] skippedCounter
+    ) {
         int raw = chunk.size();
         for (KadCase c : chunk) {
             if (maxCases > 0 && dest.size() >= maxCases) {
@@ -169,9 +199,39 @@ public final class KadSearchClient implements AutoCloseable {
             if (yearFrom > 0 && y > 0 && y < yearFrom) {
                 continue;
             }
+            if (isSkipped(c, skip)) {
+                skippedCounter[0]++;
+                continue;
+            }
             dest.add(c);
         }
         return raw;
+    }
+
+    static boolean isSkipped(KadCase c, Set<String> skip) {
+        if (c == null || skip == null || skip.isEmpty()) {
+            return false;
+        }
+        String id = c.caseId();
+        if (id != null && !id.isBlank() && skip.contains(id.trim())) {
+            return true;
+        }
+        String num = c.caseNumber();
+        return num != null && !num.isBlank() && skip.contains(num.trim());
+    }
+
+    /** Ключ для дневного курсора: номер дела (для UI), иначе caseId. */
+    public static String dailyKey(KadCase c) {
+        if (c == null) {
+            return null;
+        }
+        if (c.caseNumber() != null && !c.caseNumber().isBlank()) {
+            return c.caseNumber().trim();
+        }
+        if (c.caseId() != null && !c.caseId().isBlank()) {
+            return c.caseId().trim();
+        }
+        return null;
     }
 
     /** Год регистрации из даты списка КАД (дд.мм.гггг). 0 если не разобрали. */

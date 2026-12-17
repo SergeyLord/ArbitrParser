@@ -5,6 +5,7 @@ import dev.sergeylord.config.UserSettings;
 import dev.sergeylord.excel.ExcelFileGuard;
 import dev.sergeylord.excel.ExcelPathFinder;
 import dev.sergeylord.excel.StatusExcelWriter;
+import dev.sergeylord.history.DailyParsedStore;
 import dev.sergeylord.history.RunHistoryStore;
 import dev.sergeylord.history.RunRecord;
 import dev.sergeylord.kad.KadCase;
@@ -43,7 +44,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /** Главный экран: ИНН, Excel, кнопка прогона, история. */
@@ -64,6 +67,9 @@ public final class MainView {
     private final ComboBox<Integer> yearFromBox = new ComboBox<>();
     private final ObservableList<RunRecord> historyRows = FXCollections.observableArrayList();
     private final RunHistoryStore historyStore = new RunHistoryStore();
+    private final DailyParsedStore dailyParsedStore = new DailyParsedStore();
+    private final Label dailyParsedLabel = new Label();
+    private final Button clearDailyButton = new Button("Почистить все");
     private final UserSettings settings;
 
     public MainView(Stage stage) {
@@ -72,6 +78,7 @@ public final class MainView {
         buildUi();
         loadInitialState();
         reloadHistory();
+        refreshDailyParsedLabel();
     }
 
     public BorderPane getRoot() {
@@ -138,7 +145,9 @@ public final class MainView {
         limitField.setPrefWidth(64);
         limitField.setPromptText("3");
         limitField.setTooltip(new Tooltip(
-                "Сколько дел обработать. 0 = все найденные (все страницы КАД)."));
+                "Сколько дел обработать за прогон. 0 = все найденные.\n"
+                        + "Уже обработанные сегодня по этому ИНН пропускаются — "
+                        + "следующий запуск берёт следующие N дел. Сброс на новый день."));
         HBox limitBox = new HBox(6, limitLabel, limitField);
         limitBox.setAlignment(Pos.CENTER_LEFT);
 
@@ -195,7 +204,34 @@ public final class MainView {
 
         TableView<RunRecord> table = buildHistoryTable();
         VBox.setVgrow(table, Priority.ALWAYS);
-        historyCard.getChildren().addAll(historyTitle, table);
+        HBox.setHgrow(table, Priority.ALWAYS);
+
+        dailyParsedLabel.getStyleClass().add("daily-parsed-link");
+        dailyParsedLabel.setTooltip(new Tooltip(
+                "Дела, уже обработанные сегодня по текущему ИНН.\n"
+                        + "Клик — список номеров (можно убрать по одному).\n"
+                        + "На новый день счётчик сбрасывается сам."));
+        dailyParsedLabel.setOnMouseClicked(e -> openDailyParsedDialog());
+
+        clearDailyButton.getStyleClass().add("button-secondary");
+        clearDailyButton.setMaxWidth(Double.MAX_VALUE);
+        clearDailyButton.setTooltip(new Tooltip(
+                "Сбросить сегодняшнюю историю по текущему ИНН — следующий прогон начнёт с начала."));
+        clearDailyButton.setOnAction(e -> clearDailyParsed());
+
+        VBox dailySide = new VBox(10, dailyParsedLabel, clearDailyButton);
+        dailySide.setAlignment(Pos.TOP_CENTER);
+        dailySide.setMinWidth(132);
+        dailySide.setPrefWidth(140);
+        dailySide.getStyleClass().add("daily-parsed-side");
+
+        HBox historyBody = new HBox(14, table, dailySide);
+        HBox.setHgrow(table, Priority.ALWAYS);
+        VBox.setVgrow(historyBody, Priority.ALWAYS);
+
+        historyCard.getChildren().addAll(historyTitle, historyBody);
+
+        innField.textProperty().addListener((obs, o, n) -> refreshDailyParsedLabel());
 
         center.getChildren().addAll(formCard, historyCard);
         VBox.setVgrow(historyCard, Priority.ALWAYS);
@@ -318,12 +354,17 @@ public final class MainView {
         }
         final int caseLimit = parseCaseLimit();
         final int yearFrom = yearFromBox.getValue() == null ? 2025 : yearFromBox.getValue();
+        // При лимите N пропускаем уже спарсенные сегодня — следующий прогон берёт следующие N.
+        final Set<String> skipToday = caseLimit > 0
+                ? new LinkedHashSet<>(dailyParsedStore.keysForToday(inn))
+                : Set.of();
         persistSettings();
 
         runButton.setDisable(true);
         showProgress(0, 1, "Открываю КАД…");
+        String skipHint = skipToday.isEmpty() ? "" : (", уже сегодня: " + skipToday.size());
         setStatus("running", (caseLimit <= 0 ? "Прогон (все" : "Прогон (лимит " + caseLimit)
-                + ", с " + yearFrom + ")…");
+                + ", с " + yearFrom + skipHint + ")…");
 
         Task<RunRecord> task = new Task<>() {
             @Override
@@ -335,9 +376,31 @@ public final class MainView {
                     Platform.runLater(() -> showProgress(0, 1, "Сессия КАД…"));
                     client.warmUp();
 
-                    updateMessage("Поиск дел…");
-                    Platform.runLater(() -> showProgress(0, 1, "Поиск дел…"));
-                    List<KadCase> cases = client.searchByParticipant(inn, caseLimit, yearFrom);
+                    updateMessage(skipToday.isEmpty()
+                            ? "Поиск дел…"
+                            : "Поиск дел (пропуск " + skipToday.size() + " уже сегодня)…");
+                    Platform.runLater(() -> showProgress(0, 1,
+                            skipToday.isEmpty() ? "Поиск дел…" : "Поиск следующих дел…"));
+                    List<KadCase> cases = client.searchByParticipant(
+                            inn, caseLimit, yearFrom, skipToday);
+
+                    if (cases.isEmpty() && caseLimit > 0 && !skipToday.isEmpty()) {
+                        Instant finished = Instant.now();
+                        return new RunRecord(
+                                UUID.randomUUID().toString(),
+                                startedIso,
+                                finished.toString(),
+                                inn,
+                                excelPath,
+                                "OK",
+                                0,
+                                Duration.between(started, finished).toMillis(),
+                                "[лимит " + caseLimit + ", с " + yearFrom + "] "
+                                        + "За сегодня уже обработаны все дела по этому ИНН "
+                                        + "(отмечено: " + skipToday.size()
+                                        + "). Счётчик сбросится завтра."
+                        );
+                    }
 
                     Path docsDir = Path.of(excelPath).toAbsolutePath().getParent()
                             .resolve("kad.arbitr документы");
@@ -363,7 +426,22 @@ public final class MainView {
                     updateMessage("Запись в Excel…");
                     Platform.runLater(() -> showProgress(1, 1, "Запись в Excel…"));
                     int written = StatusExcelWriter.write(Path.of(excelPath), cases, inn);
+
+                    if (caseLimit > 0 && !cases.isEmpty()) {
+                        List<String> keys = new ArrayList<>();
+                        for (KadCase c : cases) {
+                            String key = KadSearchClient.dailyKey(c);
+                            if (key != null) {
+                                keys.add(key);
+                            }
+                        }
+                        dailyParsedStore.markToday(inn, keys);
+                    }
+
                     Instant finished = Instant.now();
+                    int doneToday = caseLimit > 0
+                            ? dailyParsedStore.keysForToday(inn).size()
+                            : 0;
 
                     return new RunRecord(
                             UUID.randomUUID().toString(),
@@ -375,8 +453,11 @@ public final class MainView {
                             cases.size(),
                             Duration.between(started, finished).toMillis(),
                             (caseLimit <= 0 ? "[все" : "[лимит " + caseLimit)
-                                    + ", с " + yearFrom + "] "
-                                    + "Дел: " + cases.size()
+                                    + ", с " + yearFrom
+                                    + (skipToday.isEmpty() ? "" : ", пропуск ранее сегодня " + skipToday.size())
+                                    + "] "
+                                    + "Дел в пачке: " + cases.size()
+                                    + (caseLimit > 0 ? ", всего за сегодня: " + doneToday : "")
                                     + ", заседаний: " + withHearing
                                     + ", сумма иска: " + withClaimSum
                                     + ", с документами: " + withDocs
@@ -410,6 +491,7 @@ public final class MainView {
             RunRecord record = task.getValue();
             historyStore.add(record);
             reloadHistory();
+            refreshDailyParsedLabel();
             runButton.setDisable(false);
             hideProgress();
             if ("OK".equals(record.status())) {
@@ -433,6 +515,33 @@ public final class MainView {
 
     private void reloadHistory() {
         historyRows.setAll(historyStore.loadNewestFirst());
+    }
+
+    private String currentInn() {
+        String inn = innField.getText() == null ? "" : innField.getText().trim();
+        return inn.isBlank() ? AppDefaults.DEFAULT_INN : inn;
+    }
+
+    private void refreshDailyParsedLabel() {
+        int n = dailyParsedStore.keysForToday(currentInn()).size();
+        dailyParsedLabel.setText("Запаршено: " + n);
+        clearDailyButton.setDisable(n == 0);
+    }
+
+    private void openDailyParsedDialog() {
+        DailyParsedDialog.show(stage, dailyParsedStore, currentInn(), this::refreshDailyParsedLabel);
+    }
+
+    private void clearDailyParsed() {
+        String inn = currentInn();
+        int n = dailyParsedStore.keysForToday(inn).size();
+        if (n == 0) {
+            refreshDailyParsedLabel();
+            return;
+        }
+        dailyParsedStore.clearToday(inn);
+        refreshDailyParsedLabel();
+        setStatus("muted", "Сегодняшняя история по ИНН " + inn + " очищена (" + n + ").");
     }
 
     private void persistSettings() {

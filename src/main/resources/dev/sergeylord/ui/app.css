@@ -185,3 +185,21 @@
     -fx-background-color: #e2e8f0;
     -fx-background-radius: 4;
 }
+
+.daily-parsed-side {
+    -fx-padding: 4 0 0 0;
+}
+
+.daily-parsed-link {
+    -fx-text-fill: #2f6fed;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+    -fx-underline: true;
+    -fx-alignment: center;
+    -fx-text-alignment: center;
+}
+
+.daily-parsed-link:hover {
+    -fx-text-fill: #2558c7;
+}

@@ -5,7 +5,7 @@
 }
 
 group = "dev.sergeylord"
-version = "1.4.0"
+version = "1.5.0"
 
 repositories {
     mavenCentral()

@@ -123,7 +123,7 @@ public final class MainView {
     private VBox buildTopBar() {
         Label title = new Label("ArbitrParser");
         title.getStyleClass().add("top-title");
-        Label sub = new Label("Парсинг kad.arbitr.ru → таблица статусов по искам");
+        Label sub = new Label("Парсинг kad.arbitr.ru → Excel · автообновление из GitHub");
         sub.getStyleClass().add("top-subtitle");
         VBox box = new VBox(4, title, sub);
         box.getStyleClass().add("top-bar");

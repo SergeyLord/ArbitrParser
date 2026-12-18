@@ -2,7 +2,7 @@ package dev.sergeylord.kad;
 
 import java.util.List;
 
-/** Дело из списка КАД + поля с карточки (дата заседания, зал, сумма иска, документы). */
+/** Дело из списка КАД + поля с карточки (дата/время заседания, зал, сумма иска, документы). */
 public record KadCase(
         String caseId,
         String caseNumber,
@@ -12,7 +12,8 @@ public record KadCase(
         String date,
         List<Party> plaintiffs,
         List<Party> respondents,
-        String nextHearing,
+        String nextHearingDate,
+        String nextHearingTime,
         String hearingHall,
         String claimSum,
         String documents,
@@ -20,7 +21,8 @@ public record KadCase(
         String documentsLink
 ) {
     public KadCase withCardDetails(
-            String hearing,
+            String hearingDate,
+            String hearingTime,
             String hearingHall,
             String claimSum,
             String documents,
@@ -29,11 +31,18 @@ public record KadCase(
         return new KadCase(
                 caseId, caseNumber, caseType, courtName, judge, date,
                 plaintiffs, respondents,
-                hearing == null ? "" : hearing,
+                hearingDate == null ? "" : hearingDate,
+                hearingTime == null ? "" : hearingTime,
                 hearingHall == null ? "" : hearingHall,
                 claimSum == null ? "" : claimSum,
                 documents == null ? "" : documents,
                 documentsLink == null ? "" : documentsLink
         );
+    }
+
+    /** Есть ли дата или время следующего заседания. */
+    public boolean hasNextHearing() {
+        return (nextHearingDate != null && !nextHearingDate.isBlank())
+                || (nextHearingTime != null && !nextHearingTime.isBlank());
     }
 }

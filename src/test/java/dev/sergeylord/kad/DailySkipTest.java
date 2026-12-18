@@ -15,7 +15,7 @@ class DailySkipTest {
     void skipMatchesCaseIdOrNumber() {
         KadCase c = new KadCase(
                 "uuid-1", "А40-1/2026", "и", "суд", "судья", "01.01.2026",
-                List.of(), List.of(), "", "", "", "", ""
+                List.of(), List.of(), "", "", "", "", "", ""
         );
         assertTrue(KadSearchClient.isSkipped(c, Set.of("uuid-1")));
         assertTrue(KadSearchClient.isSkipped(c, Set.of("А40-1/2026")));

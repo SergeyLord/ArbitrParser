@@ -1,6 +1,7 @@
 package dev.sergeylord.ui;
 
 import dev.sergeylord.config.AppDefaults;
+import dev.sergeylord.config.AppVersion;
 import dev.sergeylord.config.UserSettings;
 import dev.sergeylord.excel.ExcelFileGuard;
 import dev.sergeylord.excel.ExcelPathFinder;
@@ -10,6 +11,8 @@ import dev.sergeylord.history.RunHistoryStore;
 import dev.sergeylord.history.RunRecord;
 import dev.sergeylord.kad.KadCase;
 import dev.sergeylord.kad.KadSearchClient;
+import dev.sergeylord.update.AppUpdater;
+import dev.sergeylord.update.GitHubRelease;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -19,6 +22,7 @@ import javafx.geometry.Pos;
 import javafx.application.Platform;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
@@ -32,6 +36,7 @@ import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -70,7 +75,10 @@ public final class MainView {
     private final DailyParsedStore dailyParsedStore = new DailyParsedStore();
     private final Label dailyParsedLabel = new Label();
     private final Button clearDailyButton = new Button("Почистить все");
+    private final Button updateButton = new Button("Обновить");
+    private final Label versionLabel = new Label();
     private final UserSettings settings;
+    private final AppUpdater appUpdater = new AppUpdater();
 
     public MainView(Stage stage) {
         this.stage = stage;
@@ -88,7 +96,28 @@ public final class MainView {
     private void buildUi() {
         root.setTop(buildTopBar());
         root.setCenter(buildCenter());
+        root.setBottom(buildBottomBar());
         root.getStyleClass().add("root");
+    }
+
+    private HBox buildBottomBar() {
+        versionLabel.setText("v" + AppVersion.current());
+        versionLabel.getStyleClass().add("status-muted");
+
+        updateButton.getStyleClass().add("button-secondary");
+        updateButton.setTooltip(new Tooltip(
+                "Проверить GitHub и поставить свежий релиз.\n"
+                        + "Работает из установленного ArbitrParser.exe."));
+        updateButton.setOnAction(e -> startUpdateCheck());
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        HBox bar = new HBox(12, versionLabel, spacer, updateButton);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setPadding(new Insets(8, 16, 14, 16));
+        bar.getStyleClass().add("bottom-bar");
+        return bar;
     }
 
     private VBox buildTopBar() {
@@ -414,7 +443,7 @@ public final class MainView {
                     });
 
                     long withHearing = cases.stream()
-                            .filter(c -> c.nextHearing() != null && !c.nextHearing().isBlank())
+                            .filter(KadCase::hasNextHearing)
                             .count();
                     long withClaimSum = cases.stream()
                             .filter(c -> c.claimSum() != null && !c.claimSum().isBlank())
@@ -598,6 +627,111 @@ public final class MainView {
         progressBar.setVisible(false);
         progressLabel.setVisible(false);
         progressLabel.setText("");
+    }
+
+    private void startUpdateCheck() {
+        updateButton.setDisable(true);
+        setStatus("running", "Проверяю обновления на GitHub…");
+
+        Task<AppUpdater.CheckResult> checkTask = new Task<>() {
+            @Override
+            protected AppUpdater.CheckResult call() throws Exception {
+                return appUpdater.check();
+            }
+        };
+
+        checkTask.setOnSucceeded(e -> {
+            updateButton.setDisable(false);
+            AppUpdater.CheckResult result = checkTask.getValue();
+            onUpdateCheckDone(result);
+        });
+        checkTask.setOnFailed(e -> {
+            updateButton.setDisable(false);
+            Throwable err = checkTask.getException();
+            setStatus("error", err == null ? "Ошибка проверки обновлений" : err.getMessage());
+            alert(err == null ? "Не удалось проверить обновления" : err.getMessage());
+        });
+
+        Thread t = new Thread(checkTask, "update-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void onUpdateCheckDone(AppUpdater.CheckResult result) {
+        if (result == null) {
+            setStatus("error", "Пустой ответ при проверке обновлений");
+            return;
+        }
+        String current = result.currentVersion();
+        GitHubRelease latest = result.latest();
+        if (!result.updateAvailable()) {
+            setStatus("ok", "Уже актуальная версия: " + current
+                    + " (GitHub: " + latest.tagName() + ")");
+            alert("Установлена актуальная версия " + current
+                    + ".\nНа GitHub сейчас: " + latest.tagName());
+            return;
+        }
+        if (result.installDir().isEmpty()) {
+            setStatus("muted", "Найден релиз " + latest.tagName()
+                    + ", но обновление только из ArbitrParser.exe");
+            alert("Доступна версия " + latest.tagName()
+                    + " (сейчас " + current + ").\n\n"
+                    + "Автообновление работает из установленного ArbitrParser.exe,\n"
+                    + "а не из запуска через Gradle/IDE.\n\n"
+                    + "Скачай вручную:\n"
+                    + "https://github.com/" + AppDefaults.GITHUB_OWNER + "/"
+                    + AppDefaults.GITHUB_REPO + "/releases/latest");
+            return;
+        }
+
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Обновление");
+        confirm.setHeaderText("Доступна " + latest.tagName());
+        confirm.setContentText(
+                "Сейчас: " + current + "\n"
+                        + "Новая: " + latest.tagName() + " (" + latest.zipName() + ")\n\n"
+                        + "Скачать, закрыть программу и обновить файлы?"
+        );
+        confirm.initOwner(stage);
+        var choice = confirm.showAndWait();
+        if (choice.isEmpty() || choice.get() != ButtonType.OK) {
+            setStatus("muted", "Обновление отменено");
+            return;
+        }
+        startUpdateDownload(latest);
+    }
+
+    private void startUpdateDownload(GitHubRelease release) {
+        updateButton.setDisable(true);
+        runButton.setDisable(true);
+        setStatus("running", "Скачиваю " + release.zipName() + "…");
+
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                appUpdater.downloadAndLaunchUpdater(release, msg ->
+                        Platform.runLater(() -> setStatus("running", msg)));
+                return null;
+            }
+        };
+
+        task.setOnSucceeded(e -> {
+            setStatus("ok", "Обновление запущено — закрываю программу…");
+            Platform.exit();
+            System.exit(0);
+        });
+        task.setOnFailed(e -> {
+            updateButton.setDisable(false);
+            runButton.setDisable(false);
+            Throwable err = task.getException();
+            String msg = err == null ? "Ошибка обновления" : err.getMessage();
+            setStatus("error", msg);
+            alert(msg);
+        });
+
+        Thread t = new Thread(task, "update-download");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void alert(String msg) {

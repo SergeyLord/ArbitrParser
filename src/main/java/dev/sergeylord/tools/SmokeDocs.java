@@ -36,6 +36,7 @@ public final class SmokeDocs {
                 "",
                 "",
                 "",
+                "",
                 ""
         );
 
@@ -44,7 +45,8 @@ public final class SmokeDocs {
             List<KadCase> out = client.enrichWithHearings(List.of(seed), docsDir, (c, t, m) ->
                     System.out.println("[" + c + "/" + t + "] " + m));
             KadCase done = out.get(0);
-            System.out.println("RESULT hearing=[" + done.nextHearing() + "]");
+            System.out.println("RESULT hearing=[" + done.nextHearingDate()
+                    + " " + done.nextHearingTime() + "]");
             System.out.println("RESULT claim=[" + done.claimSum() + "]");
             System.out.println("RESULT docs=[" + done.documents() + "]");
             try (var s = Files.list(docsDir)) {

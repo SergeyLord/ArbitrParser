@@ -86,6 +86,7 @@ public final class StatusExcelWriter {
             requireCol(cols, "otherSides");
             requireCol(cols, "court");
             ensureDocumentsColumn(sheet, headerRowIdx, cols);
+            ensureHearingTimeColumn(sheet, headerRowIdx, cols);
             ensureHearingHallColumn(sheet, headerRowIdx, cols);
 
             int firstDataRow = headerRowIdx + 1;
@@ -175,7 +176,10 @@ public final class StatusExcelWriter {
         writeText(row, cols.get("otherSides"), mapped.otherSides(), styles, Mark.RED);
         writeText(row, cols.get("court"), mapped.court(), styles, Mark.RED);
         if (cols.containsKey("hearing")) {
-            writeText(row, cols.get("hearing"), mapped.nextHearing(), styles, Mark.RED);
+            writeText(row, cols.get("hearing"), mapped.nextHearingDate(), styles, Mark.RED);
+        }
+        if (cols.containsKey("hearingTime")) {
+            writeText(row, cols.get("hearingTime"), mapped.nextHearingTime(), styles, Mark.RED);
         }
         if (cols.containsKey("hearingHall") && mapped.hearingHall() != null && !mapped.hearingHall().isBlank()) {
             writeText(row, cols.get("hearingHall"), mapped.hearingHall(), styles, Mark.RED);
@@ -203,7 +207,10 @@ public final class StatusExcelWriter {
         upsertText(row, cols.get("otherSides"), mapped.otherSides(), styles);
         upsertText(row, cols.get("court"), mapped.court(), styles);
         if (cols.containsKey("hearing")) {
-            upsertText(row, cols.get("hearing"), mapped.nextHearing(), styles);
+            upsertText(row, cols.get("hearing"), mapped.nextHearingDate(), styles);
+        }
+        if (cols.containsKey("hearingTime")) {
+            upsertText(row, cols.get("hearingTime"), mapped.nextHearingTime(), styles);
         }
         if (cols.containsKey("hearingHall") && mapped.hearingHall() != null && !mapped.hearingHall().isBlank()) {
             upsertText(row, cols.get("hearingHall"), mapped.hearingHall(), styles);
@@ -710,6 +717,9 @@ public final class StatusExcelWriter {
                 map.putIfAbsent("otherSides", c);
             } else if (raw.contains("арбитражный суд") || raw.equals("суд")) {
                 map.putIfAbsent("court", c);
+            } else if (raw.equals("время") || raw.equals("время заседания")
+                    || raw.startsWith("время заседани")) {
+                map.putIfAbsent("hearingTime", c);
             } else if (raw.contains("очередного заседания") || raw.contains("дата и время заседания")
                     || (raw.contains("заседани") && raw.contains("дата"))) {
                 map.putIfAbsent("hearing", c);
@@ -738,6 +748,42 @@ public final class StatusExcelWriter {
         ensureHeaderColumn(sheet, headerRowIdx, cols, "documents", "Документы");
     }
 
+    /**
+     * Колонка «Время» сразу справа от «Дата очередного заседания».
+     * Если её нет — вставляем рядом с датой (сдвигая остальные вправо).
+     */
+    private static void ensureHearingTimeColumn(Sheet sheet, int headerRowIdx, Map<String, Integer> cols) {
+        if (cols.containsKey("hearingTime")) {
+            return;
+        }
+        int hearingCol = cols.getOrDefault("hearing", -1);
+        if (hearingCol < 0) {
+            ensureHeaderColumn(sheet, headerRowIdx, cols, "hearingTime", "Время");
+            return;
+        }
+        int insertAt = hearingCol + 1;
+        shiftColumnsRight(sheet, insertAt);
+        for (Map.Entry<String, Integer> e : new java.util.ArrayList<>(cols.entrySet())) {
+            if (e.getValue() >= insertAt) {
+                cols.put(e.getKey(), e.getValue() + 1);
+            }
+        }
+        Row header = sheet.getRow(headerRowIdx);
+        if (header == null) {
+            header = sheet.createRow(headerRowIdx);
+        }
+        Cell cell = header.getCell(insertAt);
+        if (cell == null) {
+            cell = header.createCell(insertAt);
+        }
+        cell.setCellValue("Время");
+        cols.put("hearingTime", insertAt);
+        try {
+            sheet.setColumnWidth(insertAt, Math.max(sheet.getColumnWidth(hearingCol) / 2, 10 * 256));
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Колонка «Заседание» под зал / хвост после даты-времени. */
     private static void ensureHearingHallColumn(Sheet sheet, int headerRowIdx, Map<String, Integer> cols) {
         ensureHeaderColumn(sheet, headerRowIdx, cols, "hearingHall", "Заседание");
@@ -760,6 +806,21 @@ public final class StatusExcelWriter {
         }
         cell.setCellValue(title);
         cols.put(key, col);
+    }
+
+    /** Сдвиг всех ячеек начиная с {@code fromCol} на 1 вправо (по всем строкам листа). */
+    private static void shiftColumnsRight(Sheet sheet, int fromCol) {
+        for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) {
+                continue;
+            }
+            int last = row.getLastCellNum();
+            if (last <= fromCol) {
+                continue;
+            }
+            row.shiftCellsRight(fromCol, last - 1, 1);
+        }
     }
 
     private static boolean isCaseNumberHeader(String v) {

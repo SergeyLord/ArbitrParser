@@ -203,3 +203,7 @@
 .daily-parsed-link:hover {
     -fx-text-fill: #2558c7;
 }
+
+.bottom-bar {
+    -fx-background-color: transparent;
+}

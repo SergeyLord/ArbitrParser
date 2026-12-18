@@ -5,7 +5,7 @@
 }
 
 group = "dev.sergeylord"
-version = "1.3.0"
+version = "1.4.0"
 
 repositories {
     mavenCentral()
@@ -19,6 +19,13 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
+}
+
+tasks.processResources {
+    val ver = project.version.toString()
+    filesMatching("dev/sergeylord/version.properties") {
+        filter { line -> line.replace("@VERSION@", ver) }
+    }
 }
 
 application {
@@ -116,7 +123,7 @@ tasks.register("packageExe") {
                 jpackage.absolutePath,
                 "--type", "app-image",
                 "--name", "ArbitrParser",
-                "--app-version", "1.3.0",
+                "--app-version", project.version.toString(),
                 "--input", distLib.absolutePath,
                 "--main-jar", mainJar.name,
                 "--main-class", "dev.sergeylord.Main",

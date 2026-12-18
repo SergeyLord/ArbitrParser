@@ -359,6 +359,7 @@ public final class KadSearchClient implements AutoCloseable {
                     "",
                     "",
                     "",
+                    "",
                     ""
             ));
         }
@@ -432,7 +433,8 @@ public final class KadSearchClient implements AutoCloseable {
                                         + " (пачка " + batchNo + "/" + batchCount + ")"
                                         + (c.caseNumber().isBlank() ? "" : ": " + c.caseNumber()));
                     }
-                    String hearing = "";
+                    String hearingDate = "";
+                    String hearingTime = "";
                     String hearingHall = "";
                     String claimSum = "";
                     String documents = "";
@@ -448,7 +450,8 @@ public final class KadSearchClient implements AutoCloseable {
                             }
                             tab.waitForTimeout(250);
                             HearingInfo hi = extractNextHearing(tab);
-                            hearing = hi.dateTime();
+                            hearingDate = hi.date();
+                            hearingTime = hi.time();
                             hearingHall = hi.hall();
                             expandChronologyPlus(tab);
                             claimSum = extractClaimSum(tab);
@@ -457,14 +460,16 @@ public final class KadSearchClient implements AutoCloseable {
                                 documents = docs.label();
                                 documentsLink = docs.linkPath();
                             }
-                            System.out.println("Hearing " + c.caseNumber() + " = [" + hearing + "], "
+                            System.out.println("Hearing " + c.caseNumber()
+                                    + " = [" + hearingDate + " " + hearingTime + "], "
                                     + "Hall = [" + hearingHall + "], "
                                     + "ClaimSum = [" + claimSum + "], Docs = [" + documents + "]");
                         } catch (Exception e) {
                             System.out.println("Card visit failed for " + c.caseNumber() + ": " + e.getMessage());
                         }
                     }
-                    out.add(c.withCardDetails(hearing, hearingHall, claimSum, documents, documentsLink));
+                    out.add(c.withCardDetails(
+                            hearingDate, hearingTime, hearingHall, claimSum, documents, documentsLink));
                 }
             } finally {
                 for (Page tab : tabs) {
@@ -487,16 +492,16 @@ public final class KadSearchClient implements AutoCloseable {
         return out;
     }
 
-    /** Дата/время и зал из текста «Следующее заседание: …». */
-    record HearingInfo(String dateTime, String hall) {
+    /** Дата, время и зал из текста «Следующее заседание: …». */
+    record HearingInfo(String date, String time, String hall) {
         static HearingInfo empty() {
-            return new HearingInfo("", "");
+            return new HearingInfo("", "", "");
         }
     }
 
     /**
      * Из {@code .b-instanceAdditional}: «Следующее заседание: 01.12.2026, 10:20 , зал №1»
-     * → дата/время отдельно, зал («Зал судебных заседаний № …») отдельно.
+     * → дата, время и зал отдельно.
      */
     private HearingInfo extractNextHearing(Page card) {
         try {
@@ -522,21 +527,27 @@ public final class KadSearchClient implements AutoCloseable {
         return splitHearing(raw == null ? "" : raw.toString().trim());
     }
 
-    /** «01.12.2026, 10:20 , Зал судебных заседаний № 5079» → dateTime + hall. */
+    /** «01.12.2026, 10:20 , Зал судебных заседаний № 5079» → date + time + hall. */
     static HearingInfo splitHearing(String raw) {
         if (raw == null || raw.isBlank()) {
             return HearingInfo.empty();
         }
         String t = raw.replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
         Matcher m = Pattern.compile(
-                "^(\\d{2}\\.\\d{2}\\.\\d{4}\\s*,\\s*\\d{1,2}:\\d{2})\\s*,?\\s*(.*)$"
+                "^(\\d{2}\\.\\d{2}\\.\\d{4})\\s*,\\s*(\\d{1,2}:\\d{2})\\s*,?\\s*(.*)$"
         ).matcher(t);
         if (!m.matches()) {
-            return new HearingInfo(t, "");
+            Matcher dateOnly = Pattern.compile("^(\\d{2}\\.\\d{2}\\.\\d{4})\\s*,?\\s*(.*)$").matcher(t);
+            if (dateOnly.matches()) {
+                String hall = dateOnly.group(2) == null ? "" : dateOnly.group(2).replaceAll("^[,\\s]+", "").trim();
+                return new HearingInfo(dateOnly.group(1), "", hall);
+            }
+            return new HearingInfo(t, "", "");
         }
-        String dateTime = m.group(1).replaceAll("\\s*,\\s*", ", ").trim();
-        String hall = m.group(2) == null ? "" : m.group(2).replaceAll("^[,\\s]+", "").trim();
-        return new HearingInfo(dateTime, hall);
+        String date = m.group(1).trim();
+        String time = m.group(2).trim();
+        String hall = m.group(3) == null ? "" : m.group(3).replaceAll("^[,\\s]+", "").trim();
+        return new HearingInfo(date, time, hall);
     }
 
     /**

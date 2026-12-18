@@ -23,6 +23,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.processResources {
     val ver = project.version.toString()
+    inputs.property("appVersion", ver)
     filesMatching("dev/sergeylord/version.properties") {
         filter { line -> line.replace("@VERSION@", ver) }
     }

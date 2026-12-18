@@ -1,6 +1,6 @@
 # ArbitrParser
 
-Десктоп-приложение: **kad.arbitr.ru → Excel** (v1.5.1).  
+Десктоп-приложение: **kad.arbitr.ru → Excel** (v1.5.2).  
 Ищет дела по ИНН в картотеке арбитражных дел, подтягивает заседания / сумму иска / PDF и обновляет таблицу «Статус по искам».
 
 [⬇ Скачать Windows (latest)](https://github.com/SergeyLord/ArbitrParser/releases/latest)

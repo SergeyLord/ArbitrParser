@@ -648,8 +648,9 @@ public final class MainView {
         checkTask.setOnFailed(e -> {
             updateButton.setDisable(false);
             Throwable err = checkTask.getException();
-            setStatus("error", err == null ? "Ошибка проверки обновлений" : err.getMessage());
-            alert(err == null ? "Не удалось проверить обновления" : err.getMessage());
+            String msg = formatUpdateError(err, "Не удалось проверить обновления");
+            setStatus("error", msg);
+            alert(msg);
         });
 
         Thread t = new Thread(checkTask, "update-check");
@@ -724,7 +725,7 @@ public final class MainView {
             updateButton.setDisable(false);
             runButton.setDisable(false);
             Throwable err = task.getException();
-            String msg = err == null ? "Ошибка обновления" : err.getMessage();
+            String msg = formatUpdateError(err, "Ошибка обновления");
             setStatus("error", msg);
             alert(msg);
         });
@@ -732,6 +733,26 @@ public final class MainView {
         Thread t = new Thread(task, "update-download");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static String formatUpdateError(Throwable err, String fallback) {
+        if (err == null) {
+            return fallback;
+        }
+        Throwable root = err;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String msg = root.getMessage();
+        if (msg == null || msg.isBlank()) {
+            msg = root.toString();
+        }
+        // Часто Windows отдаёт только путь (как у java.base) — добавим класс ошибки
+        if (!msg.contains(" ") && msg.contains(":\\")) {
+            return root.getClass().getSimpleName() + ": " + msg
+                    + "\n\nЧаще всего это сбой распаковки runtime (папка legal/java.base).";
+        }
+        return msg;
     }
 
     private void alert(String msg) {

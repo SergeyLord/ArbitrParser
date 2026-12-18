@@ -5,7 +5,7 @@
 }
 
 group = "dev.sergeylord"
-version = "1.5.0"
+version = "1.5.1"
 
 repositories {
     mavenCentral()
@@ -143,5 +143,25 @@ tasks.register("packageExe") {
         } else {
             println("jpackage done, check: ${outDir.absolutePath}")
         }
+    }
+}
+
+/**
+ * Zip для GitHub Releases (корректные каталоги, без багов Compress-Archive).
+ *
+ *   gradlew zipAppImage
+ *
+ * Result: build/distributions/ArbitrParser-&lt;version&gt;-win-x64.zip
+ */
+tasks.register<Zip>("zipAppImage") {
+    group = "distribution"
+    description = "Zip jpackage app-image for GitHub release"
+    dependsOn("packageExe")
+    archiveBaseName.set("ArbitrParser")
+    archiveVersion.set(project.version.toString())
+    archiveClassifier.set("win-x64")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    from(layout.buildDirectory.dir("jpackage/ArbitrParser")) {
+        into("ArbitrParser")
     }
 }

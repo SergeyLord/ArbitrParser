@@ -141,24 +141,49 @@ public final class AppUpdater {
         return Optional.ofNullable(found[0]);
     }
 
+    /**
+     * Распаковка zip. Устойчива к Windows Compress-Archive, который кладёт
+     * каталоги JDK вроде {@code runtime/legal/java.base} как «файлы» без {@code /}.
+     */
     static void unzip(Path zip, Path dest) throws IOException {
         Files.createDirectories(dest);
         try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zip))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                Path out = dest.resolve(entry.getName()).normalize();
+                String entryName = entry.getName().replace('\\', '/');
+                Path out = dest.resolve(entryName).normalize();
                 if (!out.startsWith(dest)) {
                     throw new IOException("Небезопасный путь в zip: " + entry.getName());
                 }
-                if (entry.isDirectory()) {
-                    Files.createDirectories(out);
+                boolean dirEntry = entry.isDirectory() || entryName.endsWith("/");
+                if (dirEntry) {
+                    ensureDirectory(out);
                 } else {
-                    Files.createDirectories(out.getParent());
+                    Path parent = out.getParent();
+                    if (parent != null) {
+                        ensureDirectory(parent);
+                    }
+                    // Маркер каталога без слэша (часто java.base): уже есть папка → пропуск
+                    if (Files.isDirectory(out)) {
+                        zis.closeEntry();
+                        continue;
+                    }
                     Files.copy(zis, out, StandardCopyOption.REPLACE_EXISTING);
                 }
                 zis.closeEntry();
             }
         }
+    }
+
+    /** Создать каталог; если на пути лежит файл-заглушка — убрать. */
+    static void ensureDirectory(Path dir) throws IOException {
+        if (dir == null) {
+            return;
+        }
+        if (Files.isRegularFile(dir)) {
+            Files.delete(dir);
+        }
+        Files.createDirectories(dir);
     }
 
     private static void writeUpdaterBat(Path bat) throws IOException {
